@@ -70,7 +70,10 @@ export default {
       }
 
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-        return await replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: 'You need the **Manage Server** permission to use this command.' });
+        return await replyUserError(interaction, {
+          type: ErrorTypes.PERMISSION,
+          message: 'You need the **Manage Server** permission to use this command.',
+        });
       }
 
       const guildId = interaction.guildId;
@@ -81,7 +84,10 @@ export default {
         const channel = interaction.options.getChannel('channel');
         const system = interaction.options.getString('system');
         if (!channel || channel.type !== ChannelType.GuildText) {
-          return await replyUserError(interaction, { type: ErrorTypes.VALIDATION, message: 'Please choose a text channel for the counting game.' });
+          return await replyUserError(interaction, {
+            type: ErrorTypes.VALIDATION,
+            message: 'Please choose a text channel for the counting game.',
+          });
         }
 
         if (config.enabled && config.channelId && config.channelId !== channel.id) {
@@ -121,8 +127,39 @@ export default {
           { name: 'Channel', value: config.channelId ? `<#${config.channelId}>` : 'Not configured', inline: true },
           { name: 'System', value: getCountingSystemLabel(config.system), inline: true },
           { name: 'Next count', value: String(getExpectedCountValue(config)), inline: true },
-          { name: 'Current streak', value: `${config.currentStreak}`, inline: true }, { name: 'Best streak', value: `${config.bestStreak || 0}`, inline: true },
-          { name: 'Last counter', value: config.lastUserId ? `<@${config.lastUserId}>` : 'None', inline: true }, ];  return await InteractionHelper.safeEditReply(interaction, { embeds: [ createEmbed({ title: 'Counting Game Status', description: 'Overview of the currently configured counting game.', fields, color: 'primary', }), ], }); }  if (subcommand === 'reset') { if (!config.enabled) { return await replyUserError(interaction, { type: ErrorTypes.USER_INPUT, message: 'Enable the counting game first with `/count setup`.' }); }  const startNumber = interaction.options.getInteger('start') \vert{}\vert{} 1; await resetCountingGame(interaction.client, guildId, startNumber);  return await InteractionHelper.safeEditReply(interaction, { embeds: [ successEmbed( 'Counting Game Reset', `The counting sequence has been reset. Start again with **${startNumber}** in <#${config.channelId}>.`,
+          { name: 'Current streak', value: `${config.currentStreak}`, inline: true },
+          { name: 'Best streak', value: `${config.bestStreak || 0}`, inline: true },
+          { name: 'Last counter', value: config.lastUserId ? `<@${config.lastUserId}>` : 'None', inline: true },
+        ];
+
+        return await InteractionHelper.safeEditReply(interaction, {
+          embeds: [
+            createEmbed({
+              title: 'Counting Game Status',
+              description: 'Overview of the currently configured counting game.',
+              fields,
+              color: 'primary',
+            }),
+          ],
+        });
+      }
+
+      if (subcommand === 'reset') {
+        if (!config.enabled) {
+          return await replyUserError(interaction, {
+            type: ErrorTypes.USER_INPUT,
+            message: 'Enable the counting game first with `/count setup`.',
+          });
+        }
+
+        const startNumber = interaction.options.getInteger('start') || 1;
+        await resetCountingGame(interaction.client, guildId, startNumber);
+
+        return await InteractionHelper.safeEditReply(interaction, {
+          embeds: [
+            successEmbed(
+              'Counting Game Reset',
+              `The counting sequence has been reset. Start again with **${startNumber}** in <#${config.channelId}>.`,
             ),
           ],
         });
@@ -142,10 +179,16 @@ export default {
         });
       }
 
-      return await replyUserError(interaction, { type: ErrorTypes.VALIDATION, message: 'Please choose a valid counting game action.' });
+      return await replyUserError(interaction, {
+        type: ErrorTypes.VALIDATION,
+        message: 'Please choose a valid counting game action.',
+      });
     } catch (error) {
       logger.error('Count command error:', error);
-      return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Something went wrong while managing the counting game.' });
+      return await replyUserError(interaction, {
+        type: ErrorTypes.UNKNOWN,
+        message: 'Something went wrong while managing the counting game.',
+      });
     }
   },
 };
