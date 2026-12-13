@@ -8,14 +8,16 @@ const BADDIE_TITLES = [
   'Iconic Energy 💖',
 ];
 
-const ART_ENDPOINTS = [
+const NEKOS_FEMALE_ENDPOINTS = [
   'https://nekos.best/api/v2/waifu',
-  'https://api.waifu.pics/sfw/waifu',
+  'https://nekos.best/api/v2/kitsune',
+  'https://nekos.best/api/v2/neko',
 ];
 
-const GIF_ENDPOINTS = [
-  'https://nekos.best/api/v2/smug',
-  'https://nekos.best/api/v2/wink',
+const WAIFU_PICS_FEMALE_ENDPOINTS = [
+  'https://api.waifu.pics/sfw/waifu',
+  'https://api.waifu.pics/sfw/neko',
+  'https://api.waifu.pics/sfw/shinobu',
 ];
 
 function extractStylePreference(context) {
@@ -41,49 +43,72 @@ function extractStylePreference(context) {
   return null;
 }
 
-async function fetchBaddieMedia(style) {
-  let pool;
-  if (style === 'art') {
-    pool = [...ART_ENDPOINTS];
-  } else if (style === 'gif') {
-    pool = [...GIF_ENDPOINTS];
-  } else {
-    const all = [...ART_ENDPOINTS, ...GIF_ENDPOINTS];
-    pool = all.sort(() => Math.random() - 0.5);
+async function fetchSingleEndpoint(url) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'TitanBot/1.0 (DiscordBot)' },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) return null;
+
+  const data = await res.json();
+  if (data?.results?.[0]?.url) {
+    const item = data.results[0];
+    return {
+      imageUrl: item.url,
+      credit: item.anime_name
+        ? `Anime: ${item.anime_name}`
+        : item.artist_name
+          ? `Artist: ${item.artist_name}`
+          : null,
+    };
   }
+  if (data?.url) {
+    return {
+      imageUrl: data.url,
+      credit: null,
+    };
+  }
+  return null;
+}
+
+async function fetchBaddieMedia(style) {
+  if (style === 'gif') {
+    let fallback = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const url = WAIFU_PICS_FEMALE_ENDPOINTS[
+        Math.floor(Math.random() * WAIFU_PICS_FEMALE_ENDPOINTS.length)
+      ];
+      try {
+        const result = await fetchSingleEndpoint(url);
+        if (!result?.imageUrl) continue;
+        if (/\.gif(?:$|\?)/i.test(result.imageUrl)) {
+          return result;
+        }
+        if (!fallback) fallback = result;
+      } catch {
+        // Continue trying female endpoints.
+      }
+    }
+    if (fallback) return fallback;
+  }
+
+  const pool =
+    style === 'art'
+      ? [...NEKOS_FEMALE_ENDPOINTS].sort(() => Math.random() - 0.5)
+      : [...NEKOS_FEMALE_ENDPOINTS, ...WAIFU_PICS_FEMALE_ENDPOINTS].sort(() => Math.random() - 0.5);
 
   for (const url of pool) {
     try {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'TitanBot/1.0 (DiscordBot)' },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) continue;
-
-      const data = await res.json();
-      if (data?.results?.[0]?.url) {
-        const item = data.results[0];
-        return {
-          imageUrl: item.url,
-          credit: item.anime_name
-            ? `Anime: ${item.anime_name}`
-            : item.artist_name
-              ? `Artist: ${item.artist_name}`
-              : null,
-        };
-      }
-      if (data?.url) {
-        return {
-          imageUrl: data.url,
-          credit: null,
-        };
+      const result = await fetchSingleEndpoint(url);
+      if (result?.imageUrl) {
+        return result;
       }
     } catch {
-      // Try the next endpoint if a request times out or fails.
+      // Try next endpoint if request fails or times out.
     }
   }
 
-  throw new Error('All baddie endpoints failed');
+  throw new Error('All female anime endpoints failed');
 }
 
 async function replyContext(context, isSlash, payload) {
@@ -103,7 +128,7 @@ async function replyContext(context, isSlash, payload) {
 export default {
   data: new SlashCommandBuilder()
     .setName('baddie')
-    .setDescription('Drop an anime baddie pic or GIF with main-character energy!')
+    .setDescription('Drop a female anime baddie pic or GIF with main-character energy!')
     .setDMPermission(false)
     .addStringOption((opt) =>
       opt
