@@ -72,9 +72,6 @@ export function setupPlayerHandler(client) {
         return;
     }
 
-    // Lavalink nodes often flap (reconnect -> error -> reconnect). Throttle all
-    // per-node messages to one line per interval, log the first connect only,
-    // and skip reconnect noise entirely since it is meaningless during flapping.
     const nodeLogState = new Map();
     const NODE_LOG_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -88,9 +85,9 @@ export function setupPlayerHandler(client) {
         return true;
     };
 
-    const markNodeConnected = (nodeName) => {
+    const markNodeConnected = (nodeName, connected) => {
         const prev = nodeLogState.get(nodeName) ?? { lastLogAt: 0, hasConnected: false };
-        nodeLogState.set(nodeName, { ...prev, hasConnected: true });
+        nodeLogState.set(nodeName, { ...prev, hasConnected: connected });
     };
 
     client.riffy.on('nodeConnect', (node) => {
@@ -98,7 +95,7 @@ export function setupPlayerHandler(client) {
         if (prev.hasConnected) {
             return;
         }
-        markNodeConnected(node.name);
+        markNodeConnected(node.name, true);
         logger.info(`Lavalink node "${node.name}" connected.`);
     });
 
@@ -114,18 +111,42 @@ export function setupPlayerHandler(client) {
     });
 
     client.riffy.on('nodeDisconnect', (node) => {
-        if (!shouldLogNodeEvent(node.name)) {
-            return;
+        markNodeConnected(node.name, false);
+
+        if (shouldLogNodeEvent(node.name)) {
+            logger.warn(`Lavalink node "${node.name}" disconnected.`);
         }
-        logger.warn(`Lavalink node "${node.name}" disconnected.`);
+
+        // Destroy any active players bound to the disconnected node so future
+        // /play commands create a fresh connection on a healthy backup node.
+        for (const player of client.riffy.players.values()) {
+            if (player.node?.name !== node.name) {
+                continue;
+            }
+
+            const guildData = getGuildMusicData(player.guildId);
+            clearUpdateInterval(guildData);
+            if (guildData.idleTimeout) {
+                clearTimeout(guildData.idleTimeout);
+                guildData.idleTimeout = null;
+            }
+
+            const channelId = guildData.playerChannelId || player.textChannel;
+            const channel = channelId ? client.channels.cache.get(channelId) : null;
+            channel?.send('⚠️ Audio server disconnected. Run `/play` again to switch to a backup server.').catch(() => {});
+
+            try {
+                player.destroy();
+            } catch (error) {
+                logger.debug(`Error destroying stale player in guild ${player.guildId}:`, error.message);
+            }
+        }
     });
 
     client.riffy.on('trackStart', async (player, track) => {
         try {
             const guildData = getGuildMusicData(player.guildId);
 
-            // Keep the Lavalink player's loop mode aligned with the stored preference.
-            // Skip temporarily clears track-loop so it can advance; restore it here.
             if (guildData.loop && player.loop !== guildData.loop) {
                 player.setLoop(guildData.loop);
             }
@@ -223,24 +244,31 @@ export function setupPlayerHandler(client) {
         }
     });
 
-   client.riffy.on('trackError', async (player, track, payload) => {
-   logger.error(`Track error in ${player.guildId} for "${track?.info?.title}": ${payload?.exception?.message || JSON.stringify(payload)}`);
-    const guildData = getGuildMusicData(player.guildId);
-    if (guildData.playerChannelId) {
-        const channel = client.channels.cache.get(guildData.playerChannelId);
-        if (channel) {
-            channel.send(`Failed to play **${track?.info?.title || 'track'}**. Skipping...`).catch(() => null);
+    client.riffy.on('trackError', async (player, track, payload) => {
+        logger.error(`Track error in ${player.guildId} for "${track?.info?.title}": ${payload?.exception?.message || JSON.stringify(payload)}`);
+        const guildData = getGuildMusicData(player.guildId);
+        const channelId = guildData.playerChannelId || player.textChannel;
+        if (channelId) {
+            const channel = client.channels.cache.get(channelId);
+            channel?.send(`Failed to play **${track?.info?.title || 'track'}**. Skipping...`).catch(() => null);
         }
-    }
 
-    // Prevent empty queue crash:
-    if (!player.queue || player.queue.length === 0) {
-        player.destroy();
-    }
-});
+        if ((!player.queue || player.queue.length === 0) && !guildData.twentyFourSeven) {
+            clearUpdateInterval(guildData);
+            player.destroy();
+        }
+    });
 
     client.riffy.on('trackStuck', async (player, track, payload) => {
         logger.warn(`Track stuck in ${player.guildId} for "${track?.info?.title}" (${payload?.thresholdMs}ms)`);
+        const guildData = getGuildMusicData(player.guildId);
+
+        if (player.queue && player.queue.length > 0) {
+            player.stop();
+        } else if (!guildData.twentyFourSeven) {
+            clearUpdateInterval(guildData);
+            player.destroy();
+        }
     });
 }
 
