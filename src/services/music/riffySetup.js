@@ -30,8 +30,10 @@ export function initializeMusic(client) {
             const shardId = Number((BigInt(guildId) >> 22n) % BigInt(shardCount));
             client.ws.shards.get(shardId)?.send(payload);
         },
-        defaultSearchPlatform: "scsearch",
+        defaultSearchPlatform: lavalinkConfig.defaultSearchPlatform || 'ytmsearch',
         restVersion: lavalinkConfig.restVersion,
+        reconnectTimeout: 10000,
+        reconnectTries: 15,
         bypassChecks: {
             nodeFetchInfo: true,
         },
