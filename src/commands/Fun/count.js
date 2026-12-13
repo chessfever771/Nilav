@@ -12,8 +12,8 @@ import {
   getExpectedCountValue,
 } from '../../services/countingGameService.js';
 import { logger } from '../../utils/logger.js';
-
 import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
+
 export default {
   data: new SlashCommandBuilder()
     .setName('count')
@@ -85,7 +85,10 @@ export default {
         }
 
         if (config.enabled && config.channelId && config.channelId !== channel.id) {
-          return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: `This server already has an active counting channel configured: <#${config.channelId}>. Disable the current counting game first, or use that existing channel.` });
+          return await replyUserError(interaction, {
+            type: ErrorTypes.USER_INPUT,
+            message: `This server already has an active counting channel configured: <#${config.channelId}>. Disable the current counting game first, or use that existing channel.`,
+          });
         }
 
         await activateCountingGame(interaction.client, guildId, channel.id, system);
@@ -117,44 +120,16 @@ export default {
           { name: 'Enabled', value: config.enabled ? 'Yes' : 'No', inline: true },
           { name: 'Channel', value: config.channelId ? `<#${config.channelId}>` : 'Not configured', inline: true },
           { name: 'System', value: getCountingSystemLabel(config.system), inline: true },
-          { name: 'Next count', value: getExpectedCountValue(config), inline: true },
-          { name: 'Current streak', value: `${config.currentStreak}`, inline: true },
-          { name: 'Best streak', value: `${config.bestStreak || 0}`, inline: true },
-          { name: 'Last counter', value: config.lastUserId ? `<@${config.lastUserId}>` : 'None', inline: true },
-        ];
-
-        return await InteractionHelper.safeEditReply(interaction, {
-          embeds: [
-            createEmbed({
-              title: 'Counting Game Status',
-              description: 'Overview of the currently configured counting game.',
-              fields,
-              color: 'primary',
-            }),
-          ],
-        });
-      }
-
-      if (subcommand === 'reset') {
-        if (!config.enabled) {
-          return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Enable the counting game first with `/count setup`.' });
-        }
-
-        const startNumber = interaction.options.getInteger('start') || 1;
-        await resetCountingGame(interaction.client, guildId, startNumber);
-
-        return await InteractionHelper.safeEditReply(interaction, {
-          embeds: [
-            successEmbed(
-              'Counting Game Reset',
-              `The counting sequence has been reset. Start again with **${startNumber}** in <#${config.channelId}>.`,
+          { name: 'Next count', value: String(getExpectedCountValue(config)), inline: true },
+          { name: 'Current streak', value: `${config.currentStreak}`, inline: true }, { name: 'Best streak', value: `${config.bestStreak || 0}`, inline: true },
+          { name: 'Last counter', value: config.lastUserId ? `<@${config.lastUserId}>` : 'None', inline: true }, ];  return await InteractionHelper.safeEditReply(interaction, { embeds: [ createEmbed({ title: 'Counting Game Status', description: 'Overview of the currently configured counting game.', fields, color: 'primary', }), ], }); }  if (subcommand === 'reset') { if (!config.enabled) { return await replyUserError(interaction, { type: ErrorTypes.USER_INPUT, message: 'Enable the counting game first with `/count setup`.' }); }  const startNumber = interaction.options.getInteger('start') \vert{}\vert{} 1; await resetCountingGame(interaction.client, guildId, startNumber);  return await InteractionHelper.safeEditReply(interaction, { embeds: [ successEmbed( 'Counting Game Reset', `The counting sequence has been reset. Start again with **${startNumber}** in <#${config.channelId}>.`,
             ),
           ],
         });
       }
 
       if (subcommand === 'leaderboard') {
-        const leaderboard = buildCountingLeaderboard(config, interaction.guild);
+        const leaderboard = await buildCountingLeaderboard(config, interaction.guild);
 
         return await InteractionHelper.safeEditReply(interaction, {
           embeds: [
