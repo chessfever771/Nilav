@@ -26,5 +26,12 @@
     "port": 80,
     "password": "https://dsc.gg/ajidevserver",
     "secure": false
+  },
+  {
+    "name": "Nilav-Private",
+    "host": "your-service-name.onrender.com",
+    "port": 443,
+    "password": "nilavLava2026",
+    "secure": true
   }
 ]
