@@ -10,18 +10,21 @@ const IRL_TITLES = [
 
 const VIBE_CONFIG = {
   glam: {
-    pexelsQuery: 'glamour fashion model portrait',
+    pexelsQuery: 'glamour woman fashion portrait',
     commonsQuery: 'filetype:bitmap "red carpet" actress portrait',
   },
   streetwear: {
     pexelsQuery: 'streetwear woman fashion portrait',
-    commonsQuery: 'filetype:bitmap "street style" "fashion week"',
+    commonsQuery: 'filetype:bitmap "street style" woman fashion',
   },
   editorial: {
-    pexelsQuery: 'editorial beauty model portrait',
-    commonsQuery: 'filetype:bitmap "fashion week" runway model',
+    pexelsQuery: 'editorial woman beauty model portrait',
+    commonsQuery: 'filetype:bitmap "fashion week" "female model" OR actress',
   },
 };
+
+const MALE_TERM_REGEX = /\b(actor|actors|man|men|male|males|menswear|boy|boys|gentleman|gentlemen|husband|father|son|mr)\b/i;
+const FEMALE_TERM_REGEX = /\b(actress|actresses|woman|women|female|females|girl|girls|lady|ladies|miss|ms|mrs|queen|goddess|model|pageant|diva)\b/i;
 
 function extractVibe(context) {
   const slashVibe = context.options?.getString?.('vibe');
@@ -67,7 +70,9 @@ async function fetchFromPexels(query) {
   if (!res.ok) return null;
 
   const data = await res.json();
-  const photos = Array.isArray(data?.photos) ? data.photos : [];
+  const photos = (Array.isArray(data?.photos) ? data.photos : []).filter(
+    (p) => !MALE_TERM_REGEX.test(p?.alt || ''),
+  );
   if (!photos.length) return null;
 
   const pick = photos[Math.floor(Math.random() * photos.length)];
@@ -86,7 +91,7 @@ async function fetchFromCommons(searchQuery) {
     generator: 'search',
     gsrsearch: searchQuery,
     gsrnamespace: '6',
-    gsrlimit: '40',
+    gsrlimit: '50',
     prop: 'imageinfo',
     iiprop: 'url|size',
     iiurlwidth: '1080',
@@ -123,11 +128,13 @@ async function fetchFromCommons(searchQuery) {
         item.imageUrl &&
         /\.(jpe?g|png|webp)(?:$|\?)/i.test(item.imageUrl) &&
         item.width >= 500 &&
-        item.height >= 500,
+        item.height >= 500 &&
+        !MALE_TERM_REGEX.test(item.title) &&
+        FEMALE_TERM_REGEX.test(item.title),
     );
 
   if (!validImages.length) {
-    throw new Error('No suitable images found');
+    throw new Error('No suitable female portrait images found');
   }
 
   const pick = validImages[Math.floor(Math.random() * validImages.length)];
@@ -156,7 +163,7 @@ async function replyContext(context, isSlash, payload) {
 export default {
   data: new SlashCommandBuilder()
     .setName('irlbaddie')
-    .setDescription('Drop an IRL fashion, streetwear, or red-carpet portrait!')
+    .setDescription('Drop a female IRL fashion, streetwear, or red-carpet portrait!')
     .setDMPermission(false)
     .addStringOption((opt) =>
       opt
