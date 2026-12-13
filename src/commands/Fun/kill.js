@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
+import { InteractionHelper } from '../../utils/interactionHelper.js';
 
 const phrases = [
   (u, t) => `*completely annihilates* <@${t.id}>! 💀💥`,
@@ -7,46 +8,73 @@ const phrases = [
   (u, t) => `Rest in peace <@${t.id}>... you had a good run! 🪦`,
 ];
 
-async function resolveMember(context, query) {
-  const msg = context.message || context;
-  const guild = context.guild || msg.guild;
-  if (!guild) return null;
+function extractRawQuery(context, args) {
+  if (Array.isArray(args) && args.length > 0) {
+    return args.join(' ').trim();
+  }
+  if (Array.isArray(context.args) && context.args.length > 0) {
+    return context.args.join(' ').trim();
+  }
+  if (typeof context.args === 'string' && context.args.trim()) {
+    return context.args.trim();
+  }
 
-  const mentions = msg.mentions || context.mentions;
+  const rawMsg = context._message || context.message || context;
+  const content = (rawMsg?.content || '').trim();
+  if (!content) return '';
+
+  const parts = content.split(/\s+/);
+  return parts.length > 1 ? parts.slice(1).join(' ').trim() : '';
+}
+
+async function resolveTarget(context, args) {
+  const guild = context.guild || context._message?.guild || context.message?.guild;
+
+  if (context.options) {
+    const member = context.options.getMember?.('target');
+    if (member) return member;
+
+    const user = context.options.getUser?.('target');
+    if (user) {
+      return guild ? (await guild.members.fetch(user.id).catch(() => null)) || user : user;
+    }
+  }
+
+  const rawMsg = context._message || context.message || context;
+  const mentions = rawMsg?.mentions;
   if (mentions?.members?.size > 0) {
     return mentions.members.first();
   }
   if (mentions?.users?.size > 0) {
     const user = mentions.users.first();
-    const member = await guild.members.fetch(user.id).catch(() => null);
-    return member || user;
+    return guild ? (await guild.members.fetch(user.id).catch(() => null)) || user : user;
   }
 
-  const cleanQuery = (typeof query === 'string' ? query : '').trim();
-  if (!cleanQuery) return null;
+  const query = extractRawQuery(context, args);
+  if (!query || !guild) return { notFoundQuery: query };
 
-  const cleanId = cleanQuery.replace(/[<@!>]/g, '');
+  const cleanId = query.replace(/[<@!>]/g, '');
   if (/^\d{17,20}$/.test(cleanId)) {
     const byId = await guild.members.fetch(cleanId).catch(() => null);
     if (byId) return byId;
-    const client = msg.client || context.client;
+    const client = context.client || rawMsg?.client;
     if (client) {
       const userById = await client.users.fetch(cleanId).catch(() => null);
       if (userById) return userById;
     }
   }
 
-  const search = cleanQuery.toLowerCase();
-  const found = guild.members.cache.find((m) =>
+  const search = query.toLowerCase();
+  const cached = guild.members.cache.find((m) =>
     m.user?.username?.toLowerCase() === search ||
     m.user?.globalName?.toLowerCase() === search ||
     m.displayName?.toLowerCase() === search ||
     (m.nickname && m.nickname.toLowerCase() === search),
   );
-  if (found) return found;
+  if (cached) return cached;
 
   try {
-    const searchResults = await guild.members.search({ query: cleanQuery, limit: 10 });
+    const searchResults = await guild.members.search({ query, limit: 10 });
     if (searchResults?.size > 0) {
       const exact = searchResults.find((m) =>
         m.user?.username?.toLowerCase() === search ||
@@ -59,11 +87,11 @@ async function resolveMember(context, query) {
   } catch {}
 
   try {
-    const fetched = await guild.members.fetch({ query: cleanQuery, limit: 1 });
+    const fetched = await guild.members.fetch({ query, limit: 1 });
     if (fetched?.size > 0) return fetched.first();
   } catch {}
 
-  return null;
+  return { notFoundQuery: query };
 }
 
 export default {
@@ -75,74 +103,25 @@ export default {
   category: 'Fun',
 
   async execute(context, args) {
-    const isInteraction = Boolean(context.isChatInputCommand?.());
-    const author = isInteraction ? context.user : (context.author || context.user || context.message?.author);
-    const channel = context.channel || context.message?.channel;
+    await InteractionHelper.safeDefer(context);
 
-    let targetMember = null;
-    let targetQuery = '';
+    const author = context.user || context.author || context._message?.author || context.message?.author;
+    const resolved = await resolveTarget(context, args);
 
-    if (isInteraction) {
-      await context.deferReply();
-      targetMember = context.options.getMember('target');
-      if (!targetMember) {
-        const user = context.options.getUser('target');
-        if (user && context.guild) {
-          targetMember = (await context.guild.members.fetch(user.id).catch(() => null)) || user;
-        }
-      }
-    } else {
-      const msg = context.message || context;
-      const mentions = msg.mentions || context.mentions;
-
-      if (mentions?.members?.size > 0) {
-        targetMember = mentions.members.first();
-      } else if (mentions?.users?.size > 0) {
-        const user = mentions.users.first();
-        const guild = context.guild || msg.guild;
-        targetMember = (await guild?.members.fetch(user.id).catch(() => null)) || user;
-      }
-
-      if (!targetMember) {
-        if (Array.isArray(args) && args.length > 0) {
-          targetQuery = args.join(' ').trim();
-        } else if (Array.isArray(context.args) && context.args.length > 0) {
-          targetQuery = context.args.join(' ').trim();
-        } else if (typeof args === 'string' && args.trim()) {
-          targetQuery = args.trim();
-        } else if (typeof context.args === 'string' && context.args.trim()) {
-          targetQuery = context.args.trim();
-        } else {
-          const raw = (msg.content || context.content || '').trim();
-          if (raw) {
-            const words = raw.split(/\s+/);
-            if (words.length > 1) {
-              targetQuery = words.slice(1).join(' ').trim();
-            } else if (!words[0].toLowerCase().includes('kill')) {
-              targetQuery = raw;
-            }
-          }
-        }
-
-        if (targetQuery) {
-          targetMember = await resolveMember(context, targetQuery);
-        }
-      }
-
-      if (!targetMember) {
-        const replyFunc = (content) => (context.reply ? context.reply(content) : channel.send(content));
-        if (!targetQuery) {
-          return replyFunc('⚠️ Please mention a member or provide their username.');
-        }
-        return replyFunc(`❌ Could not find any member matching **"${targetQuery}"** in this server.`);
-      }
+    if (!resolved || 'notFoundQuery' in resolved) {
+      const missingQuery = resolved?.notFoundQuery;
+      const msg = missingQuery
+        ? `❌ Could not find any member matching **"${missingQuery}"** in this server.`
+        : '⚠️ Please mention a member or provide their username.';
+      return InteractionHelper.safeEditReply(context, { content: msg });
     }
 
-    const targetUser = targetMember.user || targetMember;
+    const targetUser = resolved.user || resolved;
 
     if (targetUser.id === author.id) {
-      const msg = "You can't eliminate yourself! Stay alive! 🛡️";
-      return isInteraction ? context.editReply(msg) : (context.reply ? context.reply(msg) : channel.send(msg));
+      return InteractionHelper.safeEditReply(context, {
+        content: "You can't eliminate yourself! Stay alive! 🛡️",
+      });
     }
 
     try {
@@ -159,15 +138,11 @@ export default {
       const embed = new EmbedBuilder().setColor('#e74c3c').setDescription(line);
       if (gifUrl) embed.setImage(gifUrl);
 
-      if (isInteraction) {
-        await context.editReply({ embeds: [embed] });
-      } else {
-        await channel.send({ embeds: [embed] });
-      }
+      await InteractionHelper.safeEditReply(context, { embeds: [embed] });
     } catch {
-      const fallback = `*eliminated* <@${targetUser.id}>! 💀`;
-      if (isInteraction) await context.editReply(fallback);
-      else await channel.send(fallback);
+      await InteractionHelper.safeEditReply(context, {
+        content: `*eliminated* <@${targetUser.id}>! 💀`,
+      });
     }
   },
 };
