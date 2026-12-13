@@ -6,7 +6,6 @@ import cron from 'node-cron';
 
 import config from './config/application.js';
 import { initializeDatabase } from './utils/database.js';
-import { getGuildConfig } from './services/config/guildConfig.js';
 import { getServerCounters, saveServerCounters, updateCounter } from './services/serverstatsService.js';
 import { logger, startupLog, shutdownLog } from './utils/logger.js';
 import { checkBirthdays } from './services/birthdayService.js';
@@ -18,7 +17,7 @@ import { shutdownMusic } from './services/music/playerHandler.js';
 import pkg from '../package.json' with { type: 'json' };
 import { EXPECTED_SCHEMA_VERSION, EXPECTED_SCHEMA_LABEL } from './config/database/schemaVersion.js';
 
-const LOGIN_TIMEOUT_MS = Number(process.env.DISCORD_LOGIN_TIMEOUT_MS || 30000);
+const LOGIN_TIMEOUT_MS = Number(process.env.DISCORD_LOGIN_TIMEOUT_MS || 90000);
 
 class TitanBot extends Client {
   constructor() {
@@ -48,6 +47,17 @@ class TitanBot extends Client {
     this.db = null;
     this.rateLimitCleanupTimer = null;
     this.rest = new REST({ version: '10' }).setToken(config.bot.token);
+
+    const logRateLimit = (info) => {
+      logger.warn('Discord REST rate limited:', {
+        route: info?.route,
+        method: info?.method,
+        timeToReset: info?.timeToReset,
+        global: info?.global,
+      });
+    };
+    this.rest.on('rateLimited', logRateLimit);
+    super.rest?.on?.('rateLimited', logRateLimit);
   }
 
   loginWithTimeout(token, timeoutMs = LOGIN_TIMEOUT_MS) {
@@ -86,7 +96,6 @@ class TitanBot extends Client {
       const dbInstance = await initializeDatabase();
       this.db = dbInstance.db;
 
-      // Check database status and report
       const dbStatus = this.db.getStatus();
       if (dbStatus.isDegraded) {
         logger.warn('');
@@ -119,10 +128,6 @@ class TitanBot extends Client {
       await this.loginWithTimeout(this.config.bot.token);
       startupLog('Discord login successful');
 
-      startupLog('Registering slash commands globally...');
-      await this.registerCommands();
-      startupLog('Slash commands registration complete');
-
       const databaseMode = dbStatus.isDegraded
         ? 'Optional in-memory mode (data resets after restart)'
         : 'Connected (persistent data enabled)';
@@ -132,6 +137,10 @@ class TitanBot extends Client {
       );
 
       this.setupCronJobs();
+
+      if (process.env.SKIP_COMMAND_SYNC !== 'true') {
+        this.registerCommands();
+      }
     } catch (error) {
       logger.error('Failed to start bot:', error);
       process.exit(1);
@@ -366,7 +375,9 @@ class TitanBot extends Client {
 
   async registerCommands() {
     try {
+      startupLog('Registering slash commands globally...');
       await registerSlashCommands(this, { clientId: this.config.bot.clientId });
+      startupLog('Slash commands registration complete');
     } catch (error) {
       logger.error('Error registering commands:', error);
     }
