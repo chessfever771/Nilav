@@ -17,8 +17,6 @@ import { shutdownMusic } from './services/music/playerHandler.js';
 import pkg from '../package.json' with { type: 'json' };
 import { EXPECTED_SCHEMA_VERSION, EXPECTED_SCHEMA_LABEL } from './config/database/schemaVersion.js';
 
-const LOGIN_TIMEOUT_MS = Number(process.env.DISCORD_LOGIN_TIMEOUT_MS || 90000);
-
 class TitanBot extends Client {
   constructor() {
     super({
@@ -48,30 +46,22 @@ class TitanBot extends Client {
     this.rateLimitCleanupTimer = null;
     this.rest = new REST({ version: '10' }).setToken(config.bot.token);
 
-    const logRateLimit = (info) => {
+    this.rest.on('rateLimited', (info) => {
       logger.warn('Discord REST rate limited:', {
         route: info?.route,
         method: info?.method,
         timeToReset: info?.timeToReset,
         global: info?.global,
       });
-    };
-    this.rest.on('rateLimited', logRateLimit);
-    super.rest?.on?.('rateLimited', logRateLimit);
-  }
+    });
 
-  loginWithTimeout(token, timeoutMs = LOGIN_TIMEOUT_MS) {
-    let timer = null;
-    return Promise.race([
-      this.login(token),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`Discord login timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
-      }),
-    ]).finally(() => {
-      if (timer) {
-        clearTimeout(timer);
+    this.rest.on('invalidRequestWarning', (info) => {
+      logger.warn('Discord REST invalid request warning:', info);
+    });
+
+    this.on('debug', (message) => {
+      if (!this.isReady() && /gateway|shard|identify|session|429|rate|connect|ready/i.test(message)) {
+        startupLog(`[Discord Debug] ${message}`);
       }
     });
   }
@@ -125,7 +115,18 @@ class TitanBot extends Client {
       initializeMusic(this);
 
       startupLog('Logging into Discord...');
-      await this.loginWithTimeout(this.config.bot.token);
+      const slowLoginNotice = setInterval(() => {
+        if (!this.isReady()) {
+          logger.warn('Still waiting for Discord login (likely shared-IP rate limit cooldown on Render)...');
+        }
+      }, 30000);
+      slowLoginNotice.unref?.();
+
+      try {
+        await this.login(this.config.bot.token);
+      } finally {
+        clearInterval(slowLoginNotice);
+      }
       startupLog('Discord login successful');
 
       const databaseMode = dbStatus.isDegraded
