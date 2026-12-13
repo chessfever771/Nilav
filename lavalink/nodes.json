@@ -1,7 +1,7 @@
 [
   {
     "name": "Nilav-Private",
-    "host": "<your-lavalink-service>.onrender.com",
+    "host": "nilav-lavalink.onrender.com",
     "port": 443,
     "password": "nilavLava2026",
     "secure": true
