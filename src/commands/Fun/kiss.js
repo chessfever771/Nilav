@@ -4,100 +4,103 @@ const phrases = [
   (u, t) => `*plants a soft kiss on* <@${t.id}>*'s cheek!* 💋✨`,
   (u, t) => `*leans in and gives* <@${t.id}> *a sweet, gentle kiss* 🌸💖`,
   (u, t) => `*steals a quick kiss from* <@${t.id}>! (⁄ ⁄•⁄ω⁄•⁄ ⁄)⁄`,
-  (u, t) => `Sending sweet kisses to <@${t.id}>! 💋`
+  (u, t) => `Sending sweet kisses to <@${t.id}>! 💋`,
 ];
 
-async function resolveMember(message, query) {
-  if (!query && (!message.mentions || message.mentions.members.size === 0)) return null;
+async function resolveMember(context, query) {
+  const msg = context.message || context;
+  const guild = context.guild || msg.guild;
+  if (!guild) return null;
 
-  if (message.mentions?.members?.size > 0) {
-    return message.mentions.members.first();
+  const mentions = msg.mentions || context.mentions;
+  if (mentions?.members?.size > 0) return mentions.members.first();
+  if (mentions?.users?.size > 0) {
+    const user = mentions.users.first();
+    return (await guild.members.fetch(user.id).catch(() => null)) || user;
   }
 
-  const cleanId = query.replace(/[<@!>]/g, '');
+  const cleanQuery = (typeof query === 'string' ? query : '').trim();
+  if (!cleanQuery) return null;
+
+  const cleanId = cleanQuery.replace(/[<@!>]/g, '');
   if (/^\d{17,20}$/.test(cleanId)) {
-    const byId = await message.guild.members.fetch(cleanId).catch(() => null);
+    const byId = await guild.members.fetch(cleanId).catch(() => null);
     if (byId) return byId;
   }
 
-  const search = query.toLowerCase();
-  let found = message.guild.members.cache.find(m =>
-    m.user.username.toLowerCase() === search ||
-    (m.nickname && m.nickname.toLowerCase() === search) ||
-    (m.displayName && m.displayName.toLowerCase() === search)
+  const search = cleanQuery.toLowerCase();
+  const cached = guild.members.cache.find((m) =>
+    m.user?.username?.toLowerCase() === search ||
+    m.user?.globalName?.toLowerCase() === search ||
+    m.displayName?.toLowerCase() === search ||
+    (m.nickname && m.nickname.toLowerCase() === search),
   );
+  if (cached) return cached;
 
-  if (!found) {
-    try {
-      const fetched = await message.guild.members.fetch({ query, limit: 1 });
-      found = fetched.first();
-    } catch {}
+  try {
+    const fetched = await guild.members.fetch({ query: cleanQuery, limit: 1 });
+    return fetched.first() || null;
+  } catch {
+    return null;
   }
-
-  return found || null;
 }
 
 export default {
   data: new SlashCommandBuilder()
     .setName('kiss')
     .setDescription('Give someone a sweet kiss!')
-    .addUserOption(opt => opt.setName('target').setDescription('Member to kiss').setRequired(true)),
+    .setDMPermission(false)
+    .addUserOption((opt) => opt.setName('target').setDescription('Member to kiss').setRequired(true)),
+  category: 'Fun',
 
   async execute(context, args) {
     const isInteraction = Boolean(context.isChatInputCommand?.());
-    const author = isInteraction ? context.user : context.author;
+    const author = isInteraction ? context.user : (context.author || context.user || context.message?.author);
+    const channel = context.channel || context.message?.channel;
 
-    let targetMember;
-
+    let targetMember = null;
     if (isInteraction) {
       await context.deferReply();
-      targetMember = context.options.getMember('target');
-      if (!targetMember) {
-        const user = context.options.getUser('target');
-        if (user) targetMember = await context.guild.members.fetch(user.id).catch(() => null);
-      }
+      targetMember = context.options.getMember('target') || context.options.getUser('target');
     } else {
-      const targetQuery = Array.isArray(args) ? args[0] : (args || '').trim();
-
-      if (!targetQuery && (!context.mentions || context.mentions.members.size === 0)) {
-        return context.reply('⚠️ Please specify who to kiss! (e.g. `mmkiss @user`)');
-      }
-
+      const targetQuery = Array.isArray(args) ? args.join(' ').trim() : (args || '').trim();
       targetMember = await resolveMember(context, targetQuery);
 
       if (!targetMember) {
-        return context.reply(`❌ Could not find any member matching **"${targetQuery}"** in this server.`);
+        const replyFn = (content) => (context.reply ? context.reply(content) : channel.send(content));
+        return replyFn(
+          targetQuery
+            ? `❌ Could not find any member matching **"${targetQuery}"** in this server.`
+            : '⚠️ Please mention a member or provide their username.',
+        );
       }
     }
 
-    if (targetMember.id === author.id) {
-      const selfMsg = `*blows a kiss in the mirror* ( ˘ ³˘)♥ Looking good!`;
-      return isInteraction ? context.editReply(selfMsg) : context.reply(selfMsg);
+    const targetUser = targetMember.user || targetMember;
+    if (targetUser.id === author.id) {
+      const selfMsg = '*blows a kiss in the mirror* ( ˘ ³˘)♥ Looking good!';
+      return isInteraction ? context.editReply(selfMsg) : (context.reply ? context.reply(selfMsg) : channel.send(selfMsg));
     }
 
     try {
       const res = await fetch('https://nekos.best/api/v2/kiss', {
-        headers: { 'User-Agent': 'TitanBot/1.0 (DiscordBot)' }
+        headers: { 'User-Agent': 'TitanBot/1.0 (DiscordBot)' },
+        signal: AbortSignal.timeout(5000),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const gifUrl = data.results[0]?.url;
+      const gifUrl = data?.results?.[0]?.url;
 
-      const line = phrases[Math.floor(Math.random() * phrases.length)](author, targetMember.user);
+      const line = phrases[Math.floor(Math.random() * phrases.length)](author, targetUser);
+      const embed = new EmbedBuilder().setColor('#ff4081').setDescription(line);
+      if (gifUrl) embed.setImage(gifUrl);
 
-      const embed = new EmbedBuilder()
-        .setColor('#ff4081')
-        .setDescription(line)
-        .setImage(gifUrl);
-
-      if (isInteraction) {
-        await context.editReply({ embeds: [embed] });
-      } else {
-        await context.channel.send({ embeds: [embed] });
-      }
+      if (isInteraction) await context.editReply({ embeds: [embed] });
+      else await channel.send({ embeds: [embed] });
     } catch {
-      const fallback = `*gives a sweet kiss to* <@${targetMember.id}>! 💋`;
+      const fallback = `*gives a sweet kiss to* <@${targetUser.id}>! 💋`;
       if (isInteraction) await context.editReply(fallback);
-      else await context.channel.send(fallback);
+      else await channel.send(fallback);
     }
-  }
+  },
 };
