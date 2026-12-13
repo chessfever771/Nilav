@@ -1,9 +1,30 @@
 [
   {
-    "name": "MyPrivateRenderLavalink",
-    "host": "my-lavalink-gz56.onrender.com",
-    "port": 443,
-    "password": "nilavsupersecretpassword",
-    "secure": true
+    "name": "CloudeWave-IN",
+    "host": "lavalink.cloudewave.in",
+    "port": 2336,
+    "password": "cloudewave.in",
+    "secure": false
+  },
+  {
+    "name": "HeavenCloud-Global",
+    "host": "free-lava.heavencloud.in",
+    "port": 4000,
+    "password": "heavencloud.in",
+    "secure": false
+  },
+  {
+    "name": "Horizxon-Mumbai",
+    "host": "lava4.horizxon.studio",
+    "port": 80,
+    "password": "horizxon.studio",
+    "secure": false
+  },
+  {
+    "name": "AjieBlogs-EU",
+    "host": "lava-v4.ajieblogs.eu.org",
+    "port": 80,
+    "password": "https://dsc.gg/ajidevserver",
+    "secure": false
   }
 ]
