@@ -1,5 +1,12 @@
 [
   {
+    "name": "Nilav-Private",
+    "host": "<your-lavalink-service>.onrender.com",
+    "port": 443,
+    "password": "nilavLava2026",
+    "secure": true
+  },
+  {
     "name": "CloudeWave-IN",
     "host": "lavalink.cloudewave.in",
     "port": 2336,
@@ -26,12 +33,5 @@
     "port": 80,
     "password": "https://dsc.gg/ajidevserver",
     "secure": false
-  },
-  {
-    "name": "Nilav-Private",
-    "host": "your-service-name.onrender.com",
-    "port": 443,
-    "password": "nilavLava2026",
-    "secure": true
   }
 ]
