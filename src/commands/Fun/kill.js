@@ -4,7 +4,7 @@ const phrases = [
   (u, t) => `*completely annihilates* <@${t.id}>! 💀💥`,
   (u, t) => `<@${t.id}> was eliminated in cold blood by <@${u.id}>! ⚰️`,
   (u, t) => `*lands a fatal blow on* <@${t.id}>! WASTED. 🩸`,
-  (u, t) => `Rest in peace <@${t.id}>... you had a good run! 🪦`
+  (u, t) => `Rest in peace <@${t.id}>... you had a good run! 🪦`,
 ];
 
 async function resolveMember(context, query) {
@@ -37,22 +37,22 @@ async function resolveMember(context, query) {
   }
 
   const search = cleanQuery.toLowerCase();
-  let found = guild.members.cache.find(m =>
+  const found = guild.members.cache.find((m) =>
     m.user?.username?.toLowerCase() === search ||
     m.user?.globalName?.toLowerCase() === search ||
     m.displayName?.toLowerCase() === search ||
-    (m.nickname && m.nickname.toLowerCase() === search)
+    (m.nickname && m.nickname.toLowerCase() === search),
   );
   if (found) return found;
 
   try {
     const searchResults = await guild.members.search({ query: cleanQuery, limit: 10 });
-    if (searchResults && searchResults.size > 0) {
-      const exact = searchResults.find(m =>
+    if (searchResults?.size > 0) {
+      const exact = searchResults.find((m) =>
         m.user?.username?.toLowerCase() === search ||
         m.user?.globalName?.toLowerCase() === search ||
         m.displayName?.toLowerCase() === search ||
-        (m.nickname && m.nickname.toLowerCase() === search)
+        (m.nickname && m.nickname.toLowerCase() === search),
       );
       return exact || searchResults.first();
     }
@@ -60,7 +60,7 @@ async function resolveMember(context, query) {
 
   try {
     const fetched = await guild.members.fetch({ query: cleanQuery, limit: 1 });
-    if (fetched && fetched.size > 0) return fetched.first();
+    if (fetched?.size > 0) return fetched.first();
   } catch {}
 
   return null;
@@ -70,7 +70,9 @@ export default {
   data: new SlashCommandBuilder()
     .setName('kill')
     .setDescription('Dramatically eliminate another member!')
-    .addUserOption(opt => opt.setName('target').setDescription('Member to eliminate').setRequired(true)),
+    .setDMPermission(false)
+    .addUserOption((opt) => opt.setName('target').setDescription('Member to eliminate').setRequired(true)),
+  category: 'Fun',
 
   async execute(context, args) {
     const isInteraction = Boolean(context.isChatInputCommand?.());
@@ -86,7 +88,7 @@ export default {
       if (!targetMember) {
         const user = context.options.getUser('target');
         if (user && context.guild) {
-          targetMember = await context.guild.members.fetch(user.id).catch(() => null) || user;
+          targetMember = (await context.guild.members.fetch(user.id).catch(() => null)) || user;
         }
       }
     } else {
@@ -98,7 +100,7 @@ export default {
       } else if (mentions?.users?.size > 0) {
         const user = mentions.users.first();
         const guild = context.guild || msg.guild;
-        targetMember = await guild?.members.fetch(user.id).catch(() => null) || user;
+        targetMember = (await guild?.members.fetch(user.id).catch(() => null)) || user;
       }
 
       if (!targetMember) {
@@ -130,7 +132,7 @@ export default {
       if (!targetMember) {
         const replyFunc = (content) => (context.reply ? context.reply(content) : channel.send(content));
         if (!targetQuery) {
-          return replyFunc('⚠️ Please specify who to eliminate! (e.g. `mmkill @user` or `mmkill username`)');
+          return replyFunc('⚠️ Please mention a member or provide their username.');
         }
         return replyFunc(`❌ Could not find any member matching **"${targetQuery}"** in this server.`);
       }
@@ -146,17 +148,15 @@ export default {
     try {
       const endpoint = Math.random() > 0.5 ? 'shoot' : 'yeet';
       const res = await fetch(`https://nekos.best/api/v2/${endpoint}`, {
-        headers: { 'User-Agent': 'TitanBot/1.0 (DiscordBot)' }
+        headers: { 'User-Agent': 'TitanBot/1.0 (DiscordBot)' },
+        signal: AbortSignal.timeout(5000),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const gifUrl = data?.results?.[0]?.url;
 
       const line = phrases[Math.floor(Math.random() * phrases.length)](author, targetUser);
-
-      const embed = new EmbedBuilder()
-        .setColor('#e74c3c')
-        .setDescription(line);
-
+      const embed = new EmbedBuilder().setColor('#e74c3c').setDescription(line);
       if (gifUrl) embed.setImage(gifUrl);
 
       if (isInteraction) {
@@ -169,5 +169,5 @@ export default {
       if (isInteraction) await context.editReply(fallback);
       else await channel.send(fallback);
     }
-  }
+  },
 };
