@@ -14,7 +14,9 @@ import {
 } from './musicEmbeds.js';
 import { refreshPlayerMessage } from './playerHandler.js';
 
+const ALLOW_YOUTUBE_URLS = true;
 const YOUTUBE_URL_PATTERN = /(?:youtube\.com|youtu\.be)/i;
+const DIRECT_URL_OR_PREFIX_PATTERN = /^(?:https?:\/\/|(?:ytsearch|ytmsearch|scsearch|spsearch|amsearch|dzsearch):)/i;
 const PLAYER_CONNECT_TIMEOUT_MS = 12_000;
 
 function getConnectedLavalinkNodes(client) {
@@ -129,18 +131,34 @@ export async function ensurePlayer(client, interaction) {
     assertLavalinkNodeAvailable(client);
     assertInVoice(interaction.member);
 
+    const channel = interaction.member.voice.channel;
+    assertBotVoicePermissions(channel);
+
     const guildId = interaction.guild.id;
     const guildData = getGuildMusicData(guildId);
     let player = getPlayer(client, guildId);
 
+    // Destroy stale players bound to a disconnected Lavalink node so Riffy
+    // creates a fresh session on a healthy node.
+    if (player && player.node && !player.node.connected) {
+        try {
+            player.destroy();
+        } catch {
+            // Player already cleaned up.
+        }
+        player = null;
+    }
+
     if (!player) {
         player = client.riffy.createConnection({
             guildId,
-            voiceChannel: interaction.member.voice.channel.id,
+            voiceChannel: channel.id,
             textChannel: interaction.channel.id,
             deaf: true,
         });
         guildData.playerChannelId = interaction.channel.id;
+    } else {
+        assertCanControl(interaction.member, player);
     }
 
     player.setVolume(guildData.volume);
@@ -158,8 +176,55 @@ function isDuplicateTrack(player, track) {
     return player.queue.some((existing) => existing.info?.uri === uri);
 }
 
+function isFailedOrEmptyLoad(result) {
+    const type = String(result?.loadType || '').toLowerCase();
+    return !result || type === 'error' || type === 'load_failed' || type === 'empty' || type === 'no_matches';
+}
+
+async function resolveWithFallback(client, query, requester) {
+    const trimmed = query.trim();
+    const isDirect = DIRECT_URL_OR_PREFIX_PATTERN.test(trimmed);
+
+    let result = await client.riffy.resolve({
+        query: trimmed,
+        requester,
+    });
+
+    if (!isFailedOrEmptyLoad(result) && result.tracks?.length) {
+        return result;
+    }
+
+    // Retry once on transient error (e.g., node reconnecting or upstream rate-limit).
+    if (String(result?.loadType || '').toLowerCase() === 'error') {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        result = await client.riffy.resolve({
+            query: trimmed,
+            requester,
+        });
+        if (!isFailedOrEmptyLoad(result) && result.tracks?.length) {
+            return result;
+        }
+    }
+
+    // For plain-text searches, fall back across standard YouTube and SoundCloud.
+    if (!isDirect) {
+        for (const prefix of ['ytsearch:', 'scsearch:']) {
+            const fallbackResult = await client.riffy.resolve({
+                query: `${prefix}${trimmed}`,
+                requester,
+            });
+            if (!isFailedOrEmptyLoad(fallbackResult) && fallbackResult.tracks?.length) {
+                return fallbackResult;
+            }
+        }
+    }
+
+    return result;
+}
+
 export async function joinVoiceChannel(client, interaction) {
     assertRiffyAvailable(client);
+    assertLavalinkNodeAvailable(client);
     assertInVoice(interaction.member);
 
     const guildId = interaction.guild.id;
@@ -168,7 +233,7 @@ export async function joinVoiceChannel(client, interaction) {
     assertBotVoicePermissions(channel);
     let player = getPlayer(client, guildId);
 
-    if (player && player.voiceChannel !== channel.id) {
+    if (player && (player.voiceChannel !== channel.id || (player.node && !player.node.connected))) {
         try {
             player.destroy();
         } catch {
@@ -196,7 +261,7 @@ export async function joinVoiceChannel(client, interaction) {
 }
 
 export async function playQuery(client, interaction, query) {
-    if (YOUTUBE_URL_PATTERN.test(query)) {
+    if (!ALLOW_YOUTUBE_URLS && YOUTUBE_URL_PATTERN.test(query)) {
         throw new TitanBotError(
             'YouTube URL blocked',
             ErrorTypes.USER_INPUT,
@@ -204,14 +269,9 @@ export async function playQuery(client, interaction, query) {
         );
     }
 
-    const { player, guildData } = await ensurePlayer(client, interaction);
-
-    const result = await client.riffy.resolve({
-        query,
-        requester: interaction.user,
-    });
-
-    const { loadType, tracks, playlistInfo } = result;
+    const { player } = await ensurePlayer(client, interaction);
+    const result = await resolveWithFallback(client, query, interaction.user);
+    const { loadType, tracks, playlistInfo } = result || {};
 
     if (loadType === 'playlist' || loadType === 'PLAYLIST_LOADED') {
         let added = 0;
@@ -227,7 +287,7 @@ export async function playQuery(client, interaction, query) {
             added += 1;
         }
 
-        if (!player.playing && !player.paused) {
+        if (!player.playing && !player.paused && added > 0) {
             await startPlayback(player);
         }
 
@@ -288,8 +348,6 @@ export async function skipTrack(client, interaction) {
     }
     assertCanControl(interaction.member, player);
     const title = player.current.info?.title || 'Unknown';
-    // Under track-loop, stop() would replay the same track. Clear it so the skip
-    // advances; trackStart re-applies the stored loop mode to the next track.
     if (player.loop === 'track') {
         player.setLoop('none');
     }
