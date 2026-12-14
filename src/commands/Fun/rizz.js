@@ -1,6 +1,12 @@
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 
-const RIZZ_LINES = [
+const GEMINI_MODELS = [
+  process.env.GEMINI_MODEL?.trim(),
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+].filter(Boolean);
+
+const FALLBACK_RIZZ_LINES = [
   (u, t) => `<@${u.id}> looks at <@${t.id}>: *"Are you a Wi-Fi signal? Because I’m feeling a strong connection."* 📶✨`,
   (u, t) => `<@${u.id}> leans in to <@${t.id}>: *"Do you have a map? I just got completely lost in your eyes."* 🗺️💖`,
   (u, t) => `<@${u.id}> to <@${t.id}>: *"Are you made of copper and tellurium? Because you’re Cu-Te."* 🧪💫`,
@@ -8,10 +14,7 @@ const RIZZ_LINES = [
   (u, t) => `<@${u.id}> to <@${t.id}>: *"If being fine were a crime, you’d be serving a life sentence with no parole."* 🚨💘`,
   (u, t) => `<@${u.id}> whispers to <@${t.id}>: *"Is your name Google? Because you’ve got everything I’ve been searching for."* 🔍✨`,
   (u, t) => `<@${u.id}> to <@${t.id}>: *"Forget butterflies—you just gave me the entire zoo."* 🦋💓`,
-  (u, t) => `<@${u.id}> looks at <@${t.id}>: *"I’m not a photographer, but I can definitely picture us together."* 📸💞`,
-  (u, t) => `<@${u.id}> to <@${t.id}>: *"Are you a keyboard? Because you’re just my type."* ⌨️😉`,
   (u, t) => `<@${u.id}> to <@${t.id}>: *"My ping dropped to 1ms the second you joined the chat."* ⚡❤️`,
-  (u, t) => `<@${u.id}> to <@${t.id}>: *"Do you believe in love at first sight, or should I type in chat again?"* 💬🌹`,
   (u, t) => `<@${u.id}> to <@${t.id}>: *"Even a 100-pull gacha banner couldn't drop someone as rare as you."* 🌟💎`,
 ];
 
@@ -20,7 +23,83 @@ const RIZZ_ENDPOINTS = [
   'https://nekos.best/api/v2/blush',
 ];
 
-function extractTargetQuery(context) {
+const RIZZ_SYSTEM_PROMPT = [
+  'You are an effortlessly smooth, witty charisma coach inside a Discord server.',
+  'Write ONE clever, memorable pickup / rizz line for the sender to drop on the target.',
+  'Rules:',
+  '- Keep it bold, witty, playful, and punchy (1 to 2 sentences max).',
+  '- If the target just sent a message in chat, smoothly flip their exact words into a flirtatious comeback.',
+  '- Match the requested vibe if provided (smooth, unhinged, anime, or nerdy).',
+  '- Output ONLY the pickup line itself—no quotes, no intro, no explanation.',
+  '- Keep it PG-13 and compliant with Discord rules.',
+].join('\n');
+
+async function generateGeminiRizz({ senderName, targetName, repliedText, customContext }) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const lines = [
+    `Sender: ${senderName}`,
+    `Target: ${targetName}`,
+  ];
+  if (repliedText) lines.push(`Message Target Just Sent: "${repliedText.slice(0, 350)}"`);
+  if (customContext) lines.push(`Vibe / Topic: "${customContext.slice(0, 200)}"`);
+
+  for (const model of GEMINI_MODELS) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: RIZZ_SYSTEM_PROMPT }],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: `${lines.join('\n')}\n\nDrop the rizz line.` }],
+              },
+            ],
+            generationConfig: {
+              temperature: 1.1,
+              maxOutputTokens: 140,
+            },
+            safetySettings: [
+              { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' },
+              { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_ONLY_HIGH' },
+              { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+              { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_ONLY_HIGH' },
+            ],
+          }),
+          signal: AbortSignal.timeout(6500),
+        },
+      );
+
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || '')
+        .join('')
+        .trim();
+
+      if (text) {
+        return text.replace(/^["']|["']$/g, '').trim();
+      }
+    } catch {
+      // Fall back to next model if request times out.
+    }
+  }
+
+  return null;
+}
+
+function getRawPrefixArgs(context) {
   if (Array.isArray(context.args) && context.args.length > 0) {
     return context.args.join(' ').trim();
   }
@@ -33,73 +112,94 @@ function extractTargetQuery(context) {
   return parts.length > 1 ? parts.slice(1).join(' ').trim() : '';
 }
 
-async function resolveTarget(context) {
+async function resolveTargetAndContext(context) {
   const guild = context.guild || context._message?.guild || context.message?.guild;
 
   if (context.options) {
+    const customContext = context.options.getString?.('vibe')?.trim() || '';
     const member = context.options.getMember?.('target');
-    if (member) return member;
+    if (member) return { target: member, repliedText: '', customContext };
 
     const user = context.options.getUser?.('target');
     if (user) {
-      return guild ? (await guild.members.fetch(user.id).catch(() => null)) || user : user;
-    }
-  }
-
-  const rawMsg = context._message || context.message || context;
-  const mentions = rawMsg?.mentions;
-  if (mentions?.members?.size > 0) return mentions.members.first();
-  if (mentions?.users?.size > 0) {
-    const user = mentions.users.first();
-    return guild ? (await guild.members.fetch(user.id).catch(() => null)) || user : user;
-  }
-
-  const targetQuery = extractTargetQuery(context);
-  if (!targetQuery) {
-    if (rawMsg?.reference?.messageId && rawMsg?.channel?.messages) {
-      const repliedMsg = await rawMsg.channel.messages.fetch(rawMsg.reference.messageId).catch(() => null);
-      if (repliedMsg?.member) return repliedMsg.member;
-      if (repliedMsg?.author) return repliedMsg.author;
+      const fetched = guild ? (await guild.members.fetch(user.id).catch(() => null)) || user : user;
+      return { target: fetched, repliedText: '', customContext };
     }
     return { notFoundQuery: '' };
   }
 
-  if (!guild) return { notFoundQuery: targetQuery };
+  const rawMsg = context._message || context.message || context;
+  const rawArgs = getRawPrefixArgs(context);
 
-  const cleanId = targetQuery.replace(/[<@!>]/g, '');
-  if (/^\d{17,20}$/.test(cleanId)) {
-    const byId = await guild.members.fetch(cleanId).catch(() => null);
-    if (byId) return byId;
-    const client = context.client || rawMsg?.client;
-    if (client) {
-      const userById = await client.users.fetch(cleanId).catch(() => null);
-      if (userById) return userById;
+  const mentions = rawMsg?.mentions;
+  if (mentions?.members?.size > 0 || mentions?.users?.size > 0) {
+    const target =
+      mentions.members?.first() ||
+      (guild ? (await guild.members.fetch(mentions.users.first().id).catch(() => null)) || mentions.users.first() : mentions.users.first());
+    const customContext = rawArgs.replace(/<@!?\d{17,20}>/g, '').trim();
+    return { target, repliedText: '', customContext };
+  }
+
+  if (rawMsg?.reference?.messageId && rawMsg?.channel?.messages) {
+    const repliedMsg = await rawMsg.channel.messages.fetch(rawMsg.reference.messageId).catch(() => null);
+    if (repliedMsg?.author) {
+      const target = repliedMsg.member || repliedMsg.author;
+      const repliedText =
+        repliedMsg.content?.trim() ||
+        repliedMsg.embeds?.[0]?.description?.trim() ||
+        '';
+      return { target, repliedText, customContext: rawArgs };
     }
   }
 
-  const search = targetQuery.toLowerCase();
-  const cached = guild.members.cache.find((m) =>
-    m.user?.username?.toLowerCase() === search ||
-    m.user?.globalName?.toLowerCase() === search ||
-    m.displayName?.toLowerCase() === search ||
-    (m.nickname && m.nickname.toLowerCase() === search),
+  if (!rawArgs) return { notFoundQuery: '' };
+  if (!guild) return { notFoundQuery: rawArgs };
+
+  const firstToken = rawArgs.split(/\s+/)[0];
+  const restTokens = rawArgs.split(/\s+/).slice(1).join(' ').trim();
+  const cleanId = firstToken.replace(/[<@!>]/g, '');
+
+  if (/^\d{17,20}$/.test(cleanId)) {
+    const byId = await guild.members.fetch(cleanId).catch(() => null);
+    if (byId) return { target: byId, repliedText: '', customContext: restTokens };
+    const client = context.client || rawMsg?.client;
+    if (client) {
+      const userById = await client.users.fetch(cleanId).catch(() => null);
+      if (userById) return { target: userById, repliedText: '', customContext: restTokens };
+    }
+  }
+
+  const fullSearch = rawArgs.toLowerCase();
+  const cachedExact = guild.members.cache.find((m) =>
+    m.user?.username?.toLowerCase() === fullSearch ||
+    m.user?.globalName?.toLowerCase() === fullSearch ||
+    m.displayName?.toLowerCase() === fullSearch ||
+    (m.nickname && m.nickname.toLowerCase() === fullSearch),
   );
-  if (cached) return cached;
+  if (cachedExact) return { target: cachedExact, repliedText: '', customContext: '' };
 
   try {
-    const searchResults = await guild.members.search({ query: targetQuery, limit: 10 });
+    const searchResults = await guild.members.search({ query: firstToken, limit: 10 });
     if (searchResults?.size > 0) {
       const exact = searchResults.find((m) =>
-        m.user?.username?.toLowerCase() === search ||
-        m.user?.globalName?.toLowerCase() === search ||
-        m.displayName?.toLowerCase() === search ||
-        (m.nickname && m.nickname.toLowerCase() === search),
+        m.user?.username?.toLowerCase() === fullSearch ||
+        m.user?.globalName?.toLowerCase() === fullSearch ||
+        m.displayName?.toLowerCase() === fullSearch ||
+        m.user?.username?.toLowerCase() === firstToken.toLowerCase() ||
+        m.displayName?.toLowerCase() === firstToken.toLowerCase(),
       );
-      return exact || searchResults.first();
+      const picked = exact || searchResults.first();
+      const usedFirstTokenOnly = picked.user?.username?.toLowerCase() === firstToken.toLowerCase() ||
+        picked.displayName?.toLowerCase() === firstToken.toLowerCase();
+      return {
+        target: picked,
+        repliedText: '',
+        customContext: usedFirstTokenOnly ? restTokens : '',
+      };
     }
   } catch {}
 
-  return { notFoundQuery: targetQuery };
+  return { notFoundQuery: rawArgs };
 }
 
 async function fetchRizzGif() {
@@ -142,10 +242,16 @@ async function replyContext(context, isSlash, payload) {
 export default {
   data: new SlashCommandBuilder()
     .setName('rizz')
-    .setDescription('Shoot your shot with a smooth (or dangerously cheesy) rizz line!')
+    .setDescription('Shoot your shot with a custom Gemini AI rizz line!')
     .setDMPermission(false)
     .addUserOption((opt) =>
       opt.setName('target').setDescription('Member to rizz up').setRequired(true),
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('vibe')
+        .setDescription('Optional vibe or topic (e.g., smooth, unhinged, anime, nerdy)')
+        .setRequired(false),
     ),
   category: 'Fun',
 
@@ -156,35 +262,58 @@ export default {
     }
 
     const author = context.user || context.author || context._message?.author || context.message?.author;
-    const resolved = await resolveTarget(context);
+    const resolved = await resolveTargetAndContext(context);
 
     if (!resolved || 'notFoundQuery' in resolved) {
       const missing = resolved?.notFoundQuery;
       const msg = missing
         ? `❌ Could not find any member matching **"${missing}"** in this server.`
-        : '⚠️ Mention a member, type their username, or reply to their message with `mmrizz`.';
+        : '⚠️ Mention a member (`mmrizz @user`), add a vibe (`mmrizz @user anime`), or reply to their message with `mmrizz`.';
       return replyContext(context, isSlash, { content: msg });
     }
 
-    const targetUser = resolved.user || resolved;
+    const { target, repliedText, customContext } = resolved;
+    const targetUser = target.user || target;
+    const targetDisplay = target.displayName || targetUser.globalName || targetUser.username;
+    const senderDisplay =
+      context.member?.displayName ||
+      context._message?.member?.displayName ||
+      author.globalName ||
+      author.username;
+
     if (targetUser.id === author.id) {
       return replyContext(context, isSlash, {
         content: `<@${author.id}> is practicing rizz lines in front of the mirror again. 🪞✨`,
       });
     }
 
-    const { gifUrl, animeName } = await fetchRizzGif();
-    const line = RIZZ_LINES[Math.floor(Math.random() * RIZZ_LINES.length)](author, targetUser);
+    const [{ gifUrl, animeName }, aiRizz] = await Promise.all([
+      fetchRizzGif(),
+      generateGeminiRizz({
+        senderName: senderDisplay,
+        targetName: targetDisplay,
+        repliedText,
+        customContext,
+      }),
+    ]);
+
+    const body = aiRizz
+      ? `<@${author.id}> to <@${targetUser.id}>: *"${aiRizz}"* ✨💘`
+      : FALLBACK_RIZZ_LINES[Math.floor(Math.random() * FALLBACK_RIZZ_LINES.length)](author, targetUser);
+
+    const footerParts = [];
+    if (aiRizz) footerParts.push('Gemini AI Rizz');
+    if (animeName) footerParts.push(`Anime: ${animeName}`);
 
     const embed = new EmbedBuilder()
       .setColor('#ff4081')
-      .setDescription(line);
+      .setDescription(body);
 
     if (gifUrl) {
       embed.setImage(gifUrl);
     }
-    if (animeName) {
-      embed.setFooter({ text: `Anime: ${animeName}` });
+    if (footerParts.length > 0) {
+      embed.setFooter({ text: footerParts.join(' • ') });
     }
 
     await replyContext(context, isSlash, { embeds: [embed] });
