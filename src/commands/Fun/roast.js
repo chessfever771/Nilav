@@ -240,7 +240,7 @@ export default {
     .setDescription('Unleash a brutal Gemini AI roast on a member!')
     .setDMPermission(false)
     .addUserOption((opt) =>
-      opt.setName('target').setDescription('Member to obliterate').setRequired(true),
+      opt.setName('target').setDescription('Member to obliterate').setRequired(false),
     )
     .addStringOption((opt) =>
       opt
