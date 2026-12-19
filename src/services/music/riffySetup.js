@@ -7,6 +7,8 @@ import { setupPlayerHandler } from './playerHandler.js';
 const require = createRequire(import.meta.url);
 const { Riffy } = require('riffy');
 
+let keepaliveTimer = null;
+
 export function initializeMusic(client) {
     if (!lavalinkConfig.nodes?.length) {
         logger.error('No Lavalink nodes configured. Add lavalink/nodes.json, set LAVALINK_NODES, or set LAVALINK_HOST in your environment.');
@@ -31,15 +33,31 @@ export function initializeMusic(client) {
             client.ws.shards.get(shardId)?.send(payload);
         },
         defaultSearchPlatform: lavalinkConfig.defaultSearchPlatform || 'ytmsearch',
-        restVersion: lavalinkConfig.restVersion,
-        reconnectTimeout: 10000,
-        reconnectTries: 15,
+        restVersion: lavalinkConfig.restVersion || 'v4',
+        reconnectTimeout: 5000,
+        reconnectTries: 999999,
         bypassChecks: {
             nodeFetchInfo: true,
         },
     });
 
     setupPlayerHandler(client);
+
+    client.riffy.on('nodeConnect', (node) => {
+        logger.info(`✅ Lavalink node connected: ${node.name}`);
+    });
+
+    client.riffy.on('nodeReconnect', (node) => {
+        logger.warn(`🔄 Reconnecting to Lavalink node: ${node.name}...`);
+    });
+
+    client.riffy.on('nodeDisconnect', (node, reason) => {
+        logger.warn(`⚠️ Lavalink node disconnected: ${node.name}`, reason || '');
+    });
+
+    client.riffy.on('nodeError', (node, error) => {
+        logger.error(`❌ Lavalink node error (${node.name}):`, error?.message || error);
+    });
 
     client.on('raw', (packet) => {
         if (
@@ -61,8 +79,33 @@ export function initializeMusic(client) {
 }
 
 export function initRiffyAfterReady(client) {
-    if (client.riffy && client.user?.id) {
-        client.riffy.init(client.user.id);
-        logger.info('Riffy voice connection manager initialized.');
+    if (!client.riffy || !client.user?.id) {
+        return;
     }
+
+    client.riffy.init(client.user.id);
+    logger.info('Riffy voice connection manager initialized.');
+
+    if (keepaliveTimer) {
+        clearInterval(keepaliveTimer);
+    }
+
+    // Ping open Lavalink WebSockets every 25s so Render's proxy does not close idle sockets,
+    // and trigger a reconnect immediately if a node dropped.
+    keepaliveTimer = setInterval(() => {
+        if (!client.riffy?.nodeMap) return;
+
+        for (const node of client.riffy.nodeMap.values()) {
+            try {
+                if (node.connected && node.ws?.readyState === 1 && typeof node.ws.ping === 'function') {
+                    node.ws.ping();
+                } else if (!node.connected && typeof node.connect === 'function') {
+                    node.connect();
+                }
+            } catch {
+                // Ignore transient socket state errors during reconnects
+            }
+        }
+    }, 25000);
+    keepaliveTimer.unref?.();
 }
